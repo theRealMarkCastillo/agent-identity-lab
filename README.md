@@ -56,6 +56,9 @@ python3 scripts/demo-human-obo.py
 
 # Demo 4 (optional, requires your own Anthropic Console OIDC issuer):
 python3 scripts/demo-anthropic-wif.py --print-inline-jwks
+
+# Demo 5 (optional, requires a read-only fine-grained GitHub PAT in .env):
+python3 scripts/demo-github-mcp.py
 ```
 
 ## Documentation

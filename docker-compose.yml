@@ -65,6 +65,7 @@ services:
     environment:
       SESSION_KEY: ${SESSION_KEY}
       AGENTGATEWAY_CLIENT_SECRET: ${AGENTGATEWAY_CLIENT_SECRET}
+      GITHUB_MCP_TOKEN: ${GITHUB_MCP_TOKEN:-}
     volumes:
       - ./gateway-config:/config:ro
     ports:

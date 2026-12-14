@@ -65,7 +65,18 @@ Paste the printed JSON array into Anthropic Console → Settings → Workload id
 python3 scripts/demo-anthropic-wif.py
 ```
 
-## Demo 5 — Instant Revocation
+## Demo 5 (Optional) — 3rd-Party SaaS MCP (GitHub Hosted MCP)
+
+Create a read-only fine-grained GitHub PAT scoped to **one** repo (`Contents: Read-only`, `Issues: Read-only`), add `GITHUB_MCP_TOKEN`, `GITHUB_MCP_OWNER`, `GITHUB_MCP_REPO` (and optionally `GITHUB_MCP_DENIED_REPO`) to `.env`, restart the gateway, and run:
+
+```bash
+docker compose up -d agentgateway
+python3 scripts/demo-github-mcp.py
+```
+
+Proves credential isolation (the caller sends only a Keycloak JWT), CEL tool filtering (40+ GitHub tools filtered down to `get_file_contents`, `get_me`, `list_issues`), gateway-blocked `create_issue` (`400 DENY`), and upstream repo isolation.
+
+## Demo 6 — Instant Revocation
 
 1. Open Keycloak Admin UI at `https://localhost:8443/admin/` (`admin` + `KC_ADMIN_PASSWORD` from `.env`).
 2. Select realm `agents-prod` → **Clients** → `research-jobs` → toggle **Enabled** to **Off**.

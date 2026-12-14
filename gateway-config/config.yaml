@@ -102,3 +102,33 @@ binds:
       - host: api.anthropic.com:443
         policies:
           backendTLS: {}
+
+    - name: github-mcp
+      matches:
+      - path:
+          pathPrefix: /github-mcp
+      - path:
+          pathPrefix: /.well-known/oauth-protected-resource/github-mcp
+      policies:
+        mcpAuthentication:
+          issuer: https://localhost:8443/realms/agents-prod
+          audiences:
+          - agentgateway-hop
+          jwks:
+            file: /config/jwks.json
+          resourceMetadata:
+            resource: http://localhost:9090/github-mcp
+            scopesSupported:
+            - openid
+        mcpAuthorization:
+          rules:
+          - "((has(jwt.agent_id) && jwt.agent_id == 'research-jobs') || (has(jwt.groups) && ('devs' in jwt.groups || 'platform-admins' in jwt.groups))) && (!has(mcp.tool.name) || mcp.tool.name in ['get_file_contents', 'list_issues', 'get_me'])"
+      backends:
+      - mcp:
+          targets:
+          - name: github
+            mcp:
+              host: https://api.githubcopilot.com/mcp/
+            policies:
+              backendAuth:
+                key: "$GITHUB_MCP_TOKEN"
