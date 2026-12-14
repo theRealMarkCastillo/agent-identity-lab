@@ -1,0 +1,104 @@
+# yaml-language-server: $schema=https://agentgateway.dev/schema/config
+config: {}
+frontendPolicies:
+  accessLog:
+    add:
+      agent_id: "jwt.agent_id"
+      sponsor_id: "jwt.sponsor_id"
+      user: "jwt.preferred_username"
+      mcp_tool: "mcp.tool.name"
+binds:
+- port: 9090
+  listeners:
+  - name: default
+    protocol: HTTP
+    routes:
+    - name: service-c-downscoped
+      matches:
+      - path:
+          pathPrefix: /service-c
+      policies:
+        jwtAuth:
+          mode: strict
+          issuer: https://localhost:8443/realms/agents-prod
+          audiences:
+          - agentgateway-hop
+          jwks:
+            file: /config/jwks.json
+          preserveToken: true
+        authorization:
+          rules:
+          - "(has(jwt.agent_id) && jwt.agent_id == 'research-jobs') || (has(jwt.groups) && ('devs' in jwt.groups || 'platform-admins' in jwt.groups))"
+      backends:
+      - host: echo-c:18080
+        policies:
+          backendAuth:
+            oauthTokenExchange:
+              host: keycloak:8080
+              path: /realms/agents-prod/protocol/openid-connect/token
+              clientAuth:
+                clientId: agentgateway-hop
+                clientSecret: $AGENTGATEWAY_CLIENT_SECRET
+                method: clientSecretBasic
+              audiences:
+              - service-c
+
+    - name: mcp-demo
+      matches:
+      - path:
+          pathPrefix: /mcp
+      - path:
+          pathPrefix: /.well-known/oauth-protected-resource
+      policies:
+        mcpAuthentication:
+          issuer: https://localhost:8443/realms/agents-prod
+          audiences:
+          - agentgateway-hop
+          jwks:
+            file: /config/jwks.json
+          resourceMetadata:
+            resource: http://localhost:9090/mcp
+            scopesSupported:
+            - openid
+            - step-up-deploy
+        mcpAuthorization:
+          rules:
+          - "has(jwt.groups) && 'platform-admins' in jwt.groups"
+          - "has(jwt.step_up) && jwt.step_up == 'deploy_infrastructure'"
+          - "((has(jwt.agent_id) && jwt.agent_id == 'research-jobs') || (has(jwt.groups) && 'devs' in jwt.groups)) && (!has(mcp.tool.name) || mcp.tool.name != 'deploy_infrastructure')"
+      backends:
+      - mcp:
+          targets:
+          - name: demo-tools
+            mcp:
+              host: http://mcp-tools:8000/mcp
+
+    - name: anthropic-llm
+      matches:
+      - path:
+          pathPrefix: /anthropic
+      policies:
+        jwtAuth:
+          mode: strict
+          issuer: https://localhost:8443/realms/agents-prod
+          audiences:
+          - agentgateway-hop
+          jwks:
+            file: /config/jwks.json
+        authorization:
+          rules:
+          - "(has(jwt.agent_id) && jwt.agent_id == 'research-jobs') || (has(jwt.groups) && ('devs' in jwt.groups || 'platform-admins' in jwt.groups))"
+        urlRewrite:
+          path:
+            prefix: /
+        transformations:
+          request:
+            set:
+              authorization: 'request.headers["x-anthropic-auth"]'
+        requestHeaderModifier:
+          set:
+            host: api.anthropic.com
+      backends:
+      - host: api.anthropic.com:443
+        policies:
+          backendTLS: {}
