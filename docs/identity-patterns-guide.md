@@ -490,3 +490,94 @@ sequenceDiagram
 | **Sender-Constrained Tokens** | `DPoP` (`RFC 9449`) / `mTLS` (`RFC 8705`) | Prevents replay of a stolen Bearer JWT during its TTL by binding the token (`cnf` claim) to the caller's private key or client TLS cert. |
 | **Zero-Secret Workload Attestation** | `SPIFFE` / `SPIRE` | Eliminates long-lived workload private keys on disk (like `research-jobs.key`) by attesting hosts/pods and auto-rotating short-lived X.509/JWT-SVIDs. |
 | **Ephemeral Per-Task Sub-Agent Delegation** | Task-scoped short-lived JWTs | Limits prompt-injection blast radius when an orchestrator spawns a worker/sub-agent by minting a single-task, narrowly scoped token (`task_id`, specific repo, 5-min TTL) instead of sharing the parent's broad token. |
+
+---
+
+## 12. Production Provisioning & User Experience
+
+This lab is provisioned by hand: a bootstrap script, hand-made users, pasted JWKS, a gateway config edited in place, and a PAT in `.env`. In production that work moves into one-time platform setup, configuration reviewed through pull requests, and identity supplied by the runtime. The runtime path stays the same: **Keycloak token → gateway verifies and applies policy → narrowed internal token, external federation, or a minted SaaS token.** Production changes how that path gets set up. The path itself doesn't change.
+
+### 12.1 Who does what
+
+| Persona | One-time setup | Day-to-day experience | Never touches |
+|---|---|---|---|
+| **Platform / security team** | IdP federation to Okta/Entra, gateway deployment, GitHub App install, vault/KMS, policy repo + CI | Reviews pull requests to the agent registry and gateway policy | Individual user or agent credentials |
+| **Developer** (Claude Code, IDE) | Adds one MCP URL (e.g. `https://mcp-gateway.example.com/github-mcp`) | Browser SSO on first call, sees only the tools allowed for their groups, MFA or approval for elevated tools | API keys, PATs, client secrets |
+| **Agent owner** | Opens one pull request to the agent registry (name, sponsor, audiences, tools) | Deploys the agent. Identity comes from the runtime platform | Private key files, static API keys |
+| **HR / IT offboarding** | — | Deactivates the user in the corporate IdP | Per-app cleanup (access stops at the gateway) |
+
+### 12.2 Developer first-connect flow
+
+The client discovers how to log in from the gateway (`RFC 9728`). Nothing is configured on the developer machine except the MCP URL.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Dev as Developer (Claude Code / IDE)
+    participant GW as Corporate MCP Gateway
+    participant KC as Keycloak (brokered to Okta / Entra)
+    participant V as Token Vault (Pattern A only)
+    participant GH as GitHub
+    Dev->>GW: MCP call (no token yet)
+    GW-->>Dev: 401 + resource_metadata URL
+    Dev->>GW: GET /.well-known/oauth-protected-resource
+    GW-->>Dev: authorization_servers = [Keycloak]
+    Dev->>KC: Browser SSO (usually already signed in)
+    KC-->>Dev: Access token (groups from SCIM-synced directory)
+    Dev->>GW: Retry MCP call with Bearer token
+    GW->>GW: Verify JWT, CEL filters tools by group
+    GW->>V: Fetch per-user GitHub token (consent once, then silent refresh)
+    V-->>GW: ghu_ token (or gateway mints ghs_ via GitHub App in Pattern B)
+    GW->>GH: Forward call with GitHub token
+    GH-->>Dev: Result (developer never sees a GitHub credential)
+```
+
+### 12.3 Agent onboarding flow (registry as code)
+
+```mermaid
+flowchart LR
+    PR["Agent owner opens PR<br/>agents/research-jobs.yaml<br/>sponsor, audiences, tools"] --> Review["Platform/security review<br/>+ CI policy tests<br/>agentgateway --validate-only"]
+    Review -->|merge| Apply["CI applies<br/>Keycloak client + scopes (Terraform)<br/>gateway policy rollout"]
+    Apply --> Runtime["Agent runs on platform<br/>K8s SA token / cloud WIF / SPIFFE SVID<br/>no key files"]
+    Runtime -->|private_key_jwt or federated JWT| KC["Keycloak"]
+    KC --> GW["Gateway enforces<br/>agent_id + sponsor_id policy"]
+    Retire["Delete registry entry"] -->|CI| Revoked["Client disabled, policy removed"]
+```
+
+An example registry entry:
+
+```yaml
+# agents/research-jobs.yaml
+agent_id: research-jobs
+sponsor: data-platform-team
+runtime_identity: k8s:namespace/research/serviceaccount/research-jobs
+audiences: [service-c, https://api.anthropic.com]
+mcp:
+  github-mcp:
+    tools: [get_file_contents, list_issues]
+    repos: [example-org/research-data]
+  internal-mcp:
+    tools: [gcp-storage-read]
+token_ttl_seconds: 300
+```
+
+### 12.4 Lab step → production equivalent
+
+| Lab (manual) | Production |
+|---|---|
+| `bootstrap.sh` / provisioning script builds realm, clients, users | Realm as code (Terraform Keycloak provider or `keycloak-config-cli`) applied by CI |
+| Hand-created `alice-dev` / `bob-admin` and groups | Keycloak brokered to Okta/Entra, users and groups synced via SCIM/LDAP. Nobody creates users |
+| Generated RSA keypairs + pasted inline JWKS per agent | Runtime-issued identity (Kubernetes SA tokens, cloud workload identity, SPIFFE/SPIRE). Where keys remain, Keycloak reads a `jwks_url` so rotation is automatic |
+| Edited gateway `config.yaml` in place | Policy in Git, CI runs `agentgateway --validate-only` + CEL policy tests, controller or GitOps rollout |
+| GitHub fine-grained PAT in `.env` | GitHub App installed once by an org admin. App private key in vault/KMS, gateway mints 1h per-repo `ghs_` tokens per request (Pattern B) or vault holds per-user `ghu_` tokens (Pattern A) |
+| Anthropic federation rule created in the Console | Still one-time admin setup per service account, scripted where the vendor exposes an API |
+| Step-up = requesting an optional scope | Step-up gated by MFA (WebAuthn, `acr`/`amr` claims) or an approval workflow (Slack / ServiceNow) with a short TTL |
+| Revocation = toggling a client in the admin UI | HR offboarding in the corporate IdP disables the user everywhere, gateway policy kill switch for agents, short token TTLs bound the residual window |
+| Self-signed dev CA | Corporate PKI / ACME certificates on stable DNS names |
+
+### 12.5 Things to get right
+
+- **Source of truth:** the agent registry is the inventory. Every agent has an owner, a human sponsor, and an expiry/review date. Agents without a sponsor don't get clients.
+- **Short TTLs over revocation lists:** 5-minute access tokens make offboarding and kill switches effective without distributed revocation checks.
+- **Audit joins:** log `sub`, `agent_id`, `sponsor_id`, tool name, and upstream credential type at the gateway. When the SaaS sees only a bot identity (Pattern B), the gateway log is the attribution record.
+- **Policy tests in CI:** treat CEL rules like code, with allow/deny fixtures per persona (as the lab's demo scripts do) run on every pull request.
