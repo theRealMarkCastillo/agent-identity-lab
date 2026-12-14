@@ -380,6 +380,53 @@ flowchart TD
 
 - **MCP vs. Direct API for autonomous agents:** autonomous workloads often prefer direct REST/CLI/SDK calls (lower latency, no MCP tool-schema token bloat) and adopt MCP mainly when an org wants a single cross-framework governance surface (`mcp.tool.name` policies + audit across Claude, Hermes, LangGraph, and IDE agents). **The identity architecture is identical either way** — `Keycloak JWT → agentgateway (verify + policy + audit) → downscoped internal JWT or external WIF / GitHub App token` works identically across HTTP (`/service-c`), LLM (`/anthropic`), and MCP (`/mcp`).
 
+### 9.3 Live Demo: GitHub Hosted MCP Behind `agentgateway` (`/github-mcp`)
+
+This is the one real third-party SaaS MCP the lab calls. The route is `http://localhost:9090/github-mcp` and the upstream is GitHub's hosted MCP server at `https://api.githubcopilot.com/mcp/`.
+
+**How it works:**
+
+1. The agent (or developer) gets a normal Keycloak JWT (`aud: agentgateway-hop`) and sends it to `/github-mcp`. It never holds a GitHub credential.
+2. `agentgateway` verifies the JWT against the realm JWKS (`mcpAuthentication`). A missing or invalid token gets `401` plus a `WWW-Authenticate` pointer to `/.well-known/oauth-protected-resource/github-mcp` (`RFC 9728`).
+3. **Layer 1, gateway policy:** `mcpAuthorization` CEL checks *who* (`agent_id == research-jobs`, or group `devs` / `platform-admins`) and *which tool* (`get_file_contents`, `list_issues`, `get_me` only). GitHub exposes 40+ tools, but `tools/list` returns just those 3, and a call to anything else (`create_issue`) is rejected at the gateway and never reaches GitHub.
+4. The gateway swaps in the GitHub credential (`backendAuth.key: $GITHUB_MCP_TOKEN`) and forwards to GitHub over TLS. The token lives only in the gateway's environment (`.env`, injected into the `agentgateway` container).
+5. **Layer 2, upstream scoping:** the credential is a fine-grained PAT limited to one repository with read-only `Contents` + `Issues`. Even if the CEL rule were wrong, GitHub itself returns `404` for any other repo and refuses writes.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Agent as Agent or Developer
+    participant KC as Keycloak (agents-prod)
+    participant GW as agentgateway /github-mcp
+    participant GH as GitHub Hosted MCP
+    Agent->>KC: Client credentials (private_key_jwt)
+    KC-->>Agent: JWT (aud agentgateway-hop, agent_id research-jobs)
+    Agent->>GW: MCP tools/list + Bearer Keycloak JWT
+    GW->>GW: Verify JWT, CEL filters 40+ tools to 3
+    GW->>GH: tools/list + Bearer fine-grained PAT
+    GH-->>GW: Full tool list
+    GW-->>Agent: get_file_contents, get_me, list_issues
+    Agent->>GW: tools/call create_issue
+    GW-->>Agent: 400 DENY (never leaves the gateway)
+    Agent->>GW: tools/call get_file_contents (allowed repo)
+    GW->>GH: Forward with PAT
+    GH-->>Agent: 200 file contents
+    Agent->>GW: tools/call get_file_contents (other private repo)
+    GW->>GH: Forward with PAT
+    GH-->>Agent: 404 (PAT not scoped to that repo)
+```
+
+**Run it:** `python3 scripts/demo-github-mcp.py` (requires `GITHUB_MCP_TOKEN` in `.env`, see [Demo 5](demo-runbook.md))
+
+| Step | Call | Result | Enforced by |
+|---|---|---|---|
+| 1 | `tools/list` | 3 tools visible | Gateway CEL |
+| 2 | `get_file_contents` on the allowed repo | `200 ALLOW` | Both layers pass |
+| 3 | `create_issue` on the allowed repo | `400 DENY` | Gateway CEL |
+| 4 | `get_file_contents` on a repo outside the PAT | GitHub `404` | Upstream PAT scope |
+
+**Limits of this demo credential:** a single gateway-held PAT means GitHub's audit log shows one identity (the PAT owner) for every caller. Human attribution exists only in the gateway log. PATs are also long-lived compared with 1h tokens. For production, replace the PAT with Pattern B (a GitHub App minting per-request `ghs_...` installation tokens narrowed to the target repo) or Pattern A (per-user `ghu_...` from a Token Vault) when GitHub must enforce each human's own ACLs. The gateway side (JWT verification and CEL) stays the same either way.
+
 ---
 
 ## 10. Step-Up Elevation vs. Downscoping (`RFC 9470` & Human-in-the-Loop)

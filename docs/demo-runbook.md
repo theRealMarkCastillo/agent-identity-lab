@@ -9,8 +9,10 @@ flowchart LR
     Runner -->|Demo 2: Workload<br/>demo-gateway.py| GW["agentgateway :9090<br/>RFC 9728 + CEL + RFC 8693"]
     Runner -->|Demo 3: Human OBO + Step-Up<br/>demo-human-obo.py| GW
     Runner -->|"Demo 4 (optional): RFC 7523<br/>demo-anthropic-wif.py"| ANT[Anthropic API]
+    Runner -->|"Demo 5 (optional): SaaS MCP<br/>demo-github-mcp.py"| GW
     GW -->|/service-c| EC[echo-c<br/>aud=service-c]
     GW -->|/mcp| MCP[mcp-tools<br/>read ALLOW / deploy DENY]
+    GW -->|"/github-mcp (PAT injected)"| GH[GitHub Hosted MCP<br/>3 read tools, 1 repo]
 ```
 
 ## Preflight
