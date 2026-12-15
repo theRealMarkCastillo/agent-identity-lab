@@ -6,6 +6,13 @@ cd "$ROOT"
 
 echo "=== 1/5 Generating local .env (if missing) ==="
 if [ ! -f .env ]; then
+  # A database volume from an earlier run was initialised with a different
+  # POSTGRES_PASSWORD. New secrets + old volume = Keycloak can't log in, so reset it.
+  if docker volume inspect agent-identity-lab_pgdata >/dev/null 2>&1; then
+    echo "Found a lab database volume from a previous run; resetting it to match the new .env."
+    docker compose down -v >/dev/null 2>&1 || true
+    docker volume rm agent-identity-lab_pgdata >/dev/null 2>&1 || true
+  fi
   gen() { openssl rand -base64 24 | tr -dc 'A-Za-z0-9' | head -c 28; }
   cat > .env <<EOF
 POSTGRES_PASSWORD=$(gen)
@@ -22,25 +29,35 @@ fi
 echo "=== 2/5 Generating dev TLS CA + localhost certificate (if missing) ==="
 mkdir -p certs
 if [ ! -f certs/server.crt ]; then
-  openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
-    -keyout certs/ca.key -out certs/ca.crt \
-    -subj "/CN=agent-identity-lab-dev-ca" 2>/dev/null
-  cat > certs/san.cnf <<EOF
+  # Extensions are explicit so the certs pass strict X.509 checks
+  # (Python 3.13+ VERIFY_X509_STRICT, OpenSSL 3/4) as well as LibreSSL.
+  cat > certs/openssl.cnf <<EOF
 [req]
 distinguished_name = dn
-req_extensions = v3_req
 prompt = no
 [dn]
-CN = localhost
-[v3_req]
-subjectAltName = DNS:localhost,IP:127.0.0.1
+CN = agent-identity-lab-dev-ca
+[v3_ca]
+basicConstraints = critical, CA:TRUE
+keyUsage = critical, keyCertSign, cRLSign
+subjectKeyIdentifier = hash
+[v3_server]
+basicConstraints = critical, CA:FALSE
+keyUsage = critical, digitalSignature, keyEncipherment
+extendedKeyUsage = serverAuth
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid, issuer
+subjectAltName = DNS:localhost, IP:127.0.0.1
 EOF
+  openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
+    -keyout certs/ca.key -out certs/ca.crt \
+    -config certs/openssl.cnf -extensions v3_ca 2>/dev/null
   openssl req -newkey rsa:2048 -nodes \
     -keyout certs/server.key -out certs/server.csr \
-    -config certs/san.cnf 2>/dev/null
+    -subj "/CN=localhost" 2>/dev/null
   openssl x509 -req -in certs/server.csr -CA certs/ca.crt -CAkey certs/ca.key -CAcreateserial \
-    -out certs/server.crt -days 3650 -extfile certs/san.cnf -extensions v3_req 2>/dev/null
-  rm -f certs/server.csr certs/san.cnf certs/ca.srl
+    -out certs/server.crt -days 825 -extfile certs/openssl.cnf -extensions v3_server 2>/dev/null
+  rm -f certs/server.csr certs/openssl.cnf certs/ca.srl
   chmod 644 certs/ca.crt certs/server.crt
   chmod 644 certs/server.key
   echo "Generated certs/ca.crt and certs/server.crt for localhost."

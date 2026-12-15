@@ -66,6 +66,12 @@ python3 scripts/demo-github-mcp.py
 - **[Identity Patterns & IDP Guide](docs/identity-patterns-guide.md)** — deep reference with 12 Mermaid diagrams (Workload Identity vs. Human OAuth, External Federation `RFC 7523`, Internal Downscoping `RFC 8693`, `agentgateway`, Human OBO, Token Vaults, GitHub Enterprise SSO, Step-Up `RFC 9470`, and `RFC 9728` MCP discovery).
 - **[Demo Runbook](docs/demo-runbook.md)** — step-by-step live demo walkthrough including instant revocation.
 
+## Troubleshooting
+
+- **`CERTIFICATE_VERIFY_FAILED ... Missing Authority Key Identifier`** (Homebrew Python 3.13+): your `certs/` folder was made by an older version of `bootstrap.sh`. Pull the latest, then run `rm -rf certs .env && ./scripts/bootstrap.sh`.
+- **Keycloak never becomes ready / `password authentication failed for user "keycloak"`**: a database from an earlier run doesn't match your current `.env`. Bootstrap resets it automatically when it generates a new `.env`. To force a clean start: `docker compose down -v && rm -rf .env certs keys && ./scripts/bootstrap.sh`.
+- **Port already in use**: something else is listening on `8443` or `9090`. Stop it, or change the host ports in `docker-compose.yml`.
+
 ## Cleanup
 
 ```bash
