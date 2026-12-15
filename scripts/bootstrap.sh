@@ -28,6 +28,14 @@ fi
 
 echo "=== 2/5 Generating dev TLS CA + localhost certificate (if missing) ==="
 mkdir -p certs
+# Certs made by older versions of this script lack the Authority Key Identifier
+# that Python 3.13+ requires. Regenerate them, and recreate Keycloak so it loads them.
+if [ -f certs/server.crt ] && ! openssl x509 -in certs/server.crt -noout -text 2>/dev/null \
+     | grep -q "Authority Key Identifier"; then
+  echo "Existing certs are from an older bootstrap (missing Authority Key Identifier); regenerating."
+  rm -f certs/ca.crt certs/ca.key certs/server.crt certs/server.key
+  docker compose rm -sf keycloak agentgateway >/dev/null 2>&1 || true
+fi
 if [ ! -f certs/server.crt ]; then
   # Extensions are explicit so the certs pass strict X.509 checks
   # (Python 3.13+ VERIFY_X509_STRICT, OpenSSL 3/4) as well as LibreSSL.

@@ -68,7 +68,7 @@ python3 scripts/demo-github-mcp.py
 
 ## Troubleshooting
 
-- **`CERTIFICATE_VERIFY_FAILED ... Missing Authority Key Identifier`** (Homebrew Python 3.13+): your `certs/` folder was made by an older version of `bootstrap.sh`. Pull the latest, then run `rm -rf certs .env && ./scripts/bootstrap.sh`.
+- **`CERTIFICATE_VERIFY_FAILED ... Missing Authority Key Identifier`** (Homebrew Python 3.13+): your `certs/` folder was made by an older version of `bootstrap.sh`. Pull the latest and rerun `./scripts/bootstrap.sh`; it detects and regenerates old certs automatically.
 - **Keycloak never becomes ready / `password authentication failed for user "keycloak"`**: a database from an earlier run doesn't match your current `.env`. Bootstrap resets it automatically when it generates a new `.env`. To force a clean start: `docker compose down -v && rm -rf .env certs keys && ./scripts/bootstrap.sh`.
 - **Port already in use**: something else is listening on `8443` or `9090`. Stop it, or change the host ports in `docker-compose.yml`.
 
